@@ -172,6 +172,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                     "INSERT INTO tickets (title, description, requester, category, priority, status, assigned_to, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'Open', ?, datetime('now'), datetime('now'))",
                     (values["title"], values["description"], values["requester"], values["category"], values["priority"], assigned_to),
                 )
+                record_event(db, cursor.lastrowid, g.user["name"], "created", "Ticket created.")
                 db.commit()
                 return redirect(url_for("ticket_detail", ticket_id=cursor.lastrowid))
         return render_template("new_ticket.html", values=values, errors=errors, categories=CATEGORIES, priorities=PRIORITIES)
@@ -184,9 +185,16 @@ def create_app(test_config: dict | None = None) -> Flask:
         if ticket is None:
             abort(404)
         ensure_ticket_access(ticket)
-        comments = db.execute("SELECT * FROM comments WHERE ticket_id = ? ORDER BY created_at ASC, id ASC", (ticket_id,)).fetchall()
+        activities = db.execute("""
+            SELECT id, 'comment' AS kind, author AS actor, body AS message, created_at
+            FROM comments WHERE ticket_id = ?
+            UNION ALL
+            SELECT id, event_type AS kind, actor, message, created_at
+            FROM ticket_events WHERE ticket_id = ?
+            ORDER BY created_at ASC, id ASC
+        """, (ticket_id, ticket_id)).fetchall()
         agents = db.execute("SELECT id, name FROM users WHERE role = 'Support Agent' AND is_active = 1 ORDER BY name").fetchall() if g.user["role"] == "Admin" else []
-        return render_template("ticket_detail.html", ticket=ticket, comments=comments, statuses=STATUSES, priorities=PRIORITIES, agents=agents)
+        return render_template("ticket_detail.html", ticket=ticket, activities=activities, statuses=STATUSES, priorities=PRIORITIES, agents=agents)
 
     @app.post("/tickets/<int:ticket_id>/update")
     @login_required
@@ -200,6 +208,10 @@ def create_app(test_config: dict | None = None) -> Flask:
         if ticket is None:
             abort(404)
         ensure_ticket_access(ticket)
+        old_status = ticket["status"]
+        old_priority = ticket["priority"]
+        old_assignee_id = ticket["assigned_to"]
+        new_assignee_id = old_assignee_id
         if g.user["role"] == "Admin":
             raw_assignee = request.form.get("assigned_to", "")
             if raw_assignee == "":
@@ -212,9 +224,21 @@ def create_app(test_config: dict | None = None) -> Flask:
                 assignee = db.execute("SELECT id FROM users WHERE id = ? AND role = 'Support Agent' AND is_active = 1", (assignee_id,)).fetchone()
                 if assignee is None:
                     abort(400, description="Choose an active Support Agent.")
+            new_assignee_id = assignee_id
             db.execute("UPDATE tickets SET status = ?, priority = ?, assigned_to = ?, updated_at = datetime('now') WHERE id = ?", (status, priority, assignee_id, ticket_id))
         else:
             db.execute("UPDATE tickets SET status = ?, priority = ?, updated_at = datetime('now') WHERE id = ?", (status, priority, ticket_id))
+        if old_status != status:
+            record_event(db, ticket_id, g.user["name"], "status", f"Status changed from {old_status} to {status}.")
+        if old_priority != priority:
+            record_event(db, ticket_id, g.user["name"], "priority", f"Priority changed from {old_priority} to {priority}.")
+        if old_assignee_id != new_assignee_id:
+            if new_assignee_id is None:
+                assignee_label = "Unassigned"
+            else:
+                assignee_row = db.execute("SELECT name FROM users WHERE id = ?", (new_assignee_id,)).fetchone()
+                assignee_label = assignee_row["name"]
+            record_event(db, ticket_id, g.user["name"], "assignment", f"Assigned to {assignee_label}.")
         db.commit()
         return redirect(url_for("ticket_detail", ticket_id=ticket_id))
 
@@ -316,15 +340,32 @@ def init_db() -> None:
             body TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS ticket_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+            actor TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
         CREATE INDEX IF NOT EXISTS idx_tickets_priority ON tickets(priority);
         CREATE INDEX IF NOT EXISTS idx_comments_ticket_id ON comments(ticket_id);
+        CREATE INDEX IF NOT EXISTS idx_ticket_events_ticket_id ON ticket_events(ticket_id);
     """)
     ticket_columns = {row["name"] for row in db.execute("PRAGMA table_info(tickets)")}
     if "assigned_to" not in ticket_columns:
         db.execute("ALTER TABLE tickets ADD COLUMN assigned_to INTEGER REFERENCES users(id)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_tickets_assigned_to ON tickets(assigned_to)")
     db.commit()
+
+
+def record_event(db: sqlite3.Connection, ticket_id: int, actor: str, event_type: str, message: str) -> None:
+    """Append a human-readable event to a ticket's activity history."""
+    db.execute(
+        "INSERT INTO ticket_events (ticket_id, actor, event_type, message, created_at) VALUES (?, ?, ?, ?, datetime('now'))",
+        (ticket_id, actor, event_type, message),
+    )
 
 
 def validate_ticket(values: dict[str, str]) -> list[str]:
