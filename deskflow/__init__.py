@@ -9,7 +9,7 @@ from getpass import getpass
 from pathlib import Path
 
 import click
-from flask import Flask, abort, current_app, g, jsonify, redirect, render_template, request, session, url_for, flash
+from flask import Flask, abort, current_app, flash, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 STATUSES = ("Open", "In Progress", "Waiting", "Resolved", "Closed")
@@ -206,7 +206,10 @@ def create_app(test_config: dict | None = None) -> Flask:
         db = get_db()
         if db.execute("SELECT id FROM tickets WHERE id = ?", (ticket_id,)).fetchone() is None:
             abort(404)
-        db.execute("INSERT INTO comments (ticket_id, author, body, created_at) VALUES (?, ?, ?, datetime('now'))", (author, body))
+        db.execute(
+            "INSERT INTO comments (ticket_id, author, body, created_at) VALUES (?, ?, ?, datetime('now'))",
+            (ticket_id, author, body),
+        )
         db.execute("UPDATE tickets SET updated_at = datetime('now') WHERE id = ?", (ticket_id,))
         db.commit()
         return redirect(url_for("ticket_detail", ticket_id=ticket_id) + "#activity")
