@@ -1,0 +1,85 @@
+# DeskFlow — IT Helpdesk & Ticket Management
+
+DeskFlow is a small full-stack helpdesk application built with Python, Flask, SQLite, HTML, and CSS. It demonstrates a realistic support-ticket workflow: request intake, prioritisation, status updates, activity comments, filtering, and a small JSON API.
+
+> **Portfolio project / local demo.** This is an early development build, not a production service. It has no user accounts or role-based access yet. Use fictional data only; do not expose it to the public internet or store sensitive support information.
+
+## Features
+
+- Create support tickets with requester, category, priority, and description.
+- View a dashboard with status counts, search, and status filtering.
+- Update ticket status and priority through a defined workflow.
+- Add timestamped comments to a ticket's activity timeline.
+- Read ticket summaries through `GET /api/tickets`.
+- SQLite schema with foreign keys and indexes.
+- Server-side validation, parameterised SQL, CSRF tokens, and basic browser security headers.
+- Automated tests and a Python 3.10–3.13 GitHub Actions matrix.
+
+## Quick start
+
+```bash
+python -m venv .venv
+```
+
+Activate the environment:
+
+```powershell
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+```
+
+```bash
+# macOS / Linux
+source .venv/bin/activate
+```
+
+Install and initialise:
+
+```bash
+python -m pip install -e ".[test]"
+flask --app deskflow init-db
+flask --app deskflow run --debug
+```
+
+Open `http://127.0.0.1:5000`.
+
+## Run tests
+
+```bash
+python -m pytest -q
+```
+
+## Project structure
+
+```text
+deskflow/
+  __init__.py             # app factory, routes, validation, database
+  templates/              # server-rendered pages
+  static/style.css        # responsive interface
+tests/                    # Flask integration tests
+.github/workflows/ci.yml  # CI matrix
+```
+
+## API
+
+`GET /api/tickets` returns a JSON array of ticket summaries. Descriptions and comments are not included in this endpoint.
+
+## Design notes
+
+- SQLite is used to keep local setup simple and reproducible.
+- SQL values are parameterised; dynamic SQL is limited to internally assembled filter clauses.
+- Jinja autoescaping is enabled for rendered user-submitted text.
+- POST forms require a session-bound CSRF token.
+- The app binds to Flask's local development server by default. Do not deploy this development configuration as-is.
+
+## Roadmap
+
+- [ ] Add authentication and requester/agent roles.
+- [ ] Add pagination and sorting controls.
+- [ ] Add audit events for status and priority changes.
+- [ ] Add API tests and OpenAPI documentation if the API expands.
+- [ ] Add deployment configuration only after production security review.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
