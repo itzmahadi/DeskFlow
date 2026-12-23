@@ -15,3 +15,22 @@
   text-transform: uppercase;
   color: var(--muted, #64748b);
 }
+
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 1.1rem 1.4rem;
+  border-top: 1px solid var(--border, #e2e8f0);
+}
+.pagination-actions {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+}
+.result-count {
+  padding: 0 1.4rem 1rem;
+}
