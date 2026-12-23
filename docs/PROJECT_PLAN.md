@@ -12,10 +12,10 @@
 
 ## Milestone 2 — reliability and data design
 
-- [ ] Add pagination and deterministic sorting.
-- [ ] Add audit log table and record every ticket update.
+- [x] Add pagination and deterministic sorting.
+- [x] Add ticket event history for creation, status, priority, and assignment changes.
 - [ ] Add database migration strategy.
-- [ ] Expand edge-case and API tests.
+- [x] Expand edge-case and API tests for pagination and role-scoped dashboard metrics.
 
 ## Milestone 3 — identity and permissions
 
