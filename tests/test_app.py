@@ -249,11 +249,14 @@ def test_dashboard_paginates_ticket_results(admin_client):
 
 
 def test_dashboard_pagination_preserves_search_and_status(admin_client):
-    _create_as_admin(admin_client, "Network pagination record 01")
-    _create_as_admin(admin_client, "Network pagination record 02")
+    for index in range(12):
+        _create_as_admin(admin_client, f"Network pagination record {index:02d}")
+    _create_as_admin(admin_client, "Unrelated hardware record")
     response = admin_client.get("/?q=Network&status=Open&page=2")
     assert response.status_code == 200
-    assert b"Network pagination record" in response.data or b"No tickets found" in response.data
+    assert b"Page 2 of 2" in response.data
+    assert b"Network pagination record 00" in response.data
+    assert b"Unrelated hardware record" not in response.data
 
 
 def test_support_agent_dashboard_metrics_only_count_visible_tickets(client, admin_client):
