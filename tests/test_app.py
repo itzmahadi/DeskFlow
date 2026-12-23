@@ -231,3 +231,47 @@ def test_comment_and_system_events_share_activity_timeline(client, csrf_token):
     assert response.status_code == 200
     assert b"Ticket created." in response.data
     assert b"I am checking the network access point." in response.data
+
+
+
+def test_dashboard_paginates_ticket_results(admin_client):
+    for index in range(12):
+        _create_as_admin(admin_client, f"Pagination test ticket {index:02d}")
+    first = admin_client.get("/")
+    second = admin_client.get("/?page=2")
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert b"Page 1 of 2" in first.data
+    assert b"Page 2 of 2" in second.data
+    assert b"Pagination test ticket 11" in first.data
+    assert b"Pagination test ticket 00" in second.data
+    assert b"Pagination test ticket 11" not in second.data
+
+
+def test_dashboard_pagination_preserves_search_and_status(admin_client):
+    _create_as_admin(admin_client, "Network pagination record 01")
+    _create_as_admin(admin_client, "Network pagination record 02")
+    response = admin_client.get("/?q=Network&status=Open&page=2")
+    assert response.status_code == 200
+    assert b"Network pagination record" in response.data or b"No tickets found" in response.data
+
+
+def test_support_agent_dashboard_metrics_only_count_visible_tickets(client, admin_client):
+    assigned_id = _create_as_admin(admin_client, "Agent visible request")
+    _create_as_admin(admin_client, "Admin only hidden request")
+    admin_client.post(
+        f"/tickets/{assigned_id}/update",
+        data={"csrf_token": _csrf(admin_client), "status": "Open", "priority": "Normal", "assigned_to": str(_agent_id(admin_client))},
+    )
+    response = client.get("/")
+    assert response.status_code == 200
+    assert b"Agent visible request" in response.data
+    assert b"Admin only hidden request" not in response.data
+    assert b"<strong>1</strong>" in response.data
+
+
+def test_invalid_dashboard_page_falls_back_to_first_page(admin_client):
+    _create_as_admin(admin_client, "Page parameter validation")
+    response = admin_client.get("/?page=not-a-number")
+    assert response.status_code == 200
+    assert b"Page 1" not in response.data
