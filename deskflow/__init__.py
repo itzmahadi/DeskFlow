@@ -153,9 +153,33 @@ def create_app(test_config: dict | None = None) -> Flask:
             conditions.append("(title LIKE ? OR requester LIKE ? OR description LIKE ?)")
             params.extend([f"%{query}%"] * 3)
         where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
-        tickets = db.execute(f"SELECT tickets.*, users.name AS assignee_name FROM tickets LEFT JOIN users ON users.id = tickets.assigned_to{where} ORDER BY CASE priority WHEN 'Urgent' THEN 0 WHEN 'High' THEN 1 WHEN 'Normal' THEN 2 ELSE 3 END, updated_at DESC", params).fetchall()
-        stats = {row["status"]: row["count"] for row in db.execute("SELECT status, COUNT(*) AS count FROM tickets GROUP BY status")}
-        return render_template("dashboard.html", tickets=tickets, stats=stats, statuses=STATUSES, selected_status=status, query=query)
+        total = db.execute(f"SELECT COUNT(*) AS count FROM tickets{where}", params).fetchone()["count"]
+        per_page = 10
+        try:
+            page = max(1, int(request.args.get("page", "1")))
+        except ValueError:
+            page = 1
+        total_pages = max(1, (total + per_page - 1) // per_page)
+        page = min(page, total_pages)
+        offset = (page - 1) * per_page
+        tickets = db.execute(
+            f"""SELECT tickets.*, users.name AS assignee_name
+                FROM tickets LEFT JOIN users ON users.id = tickets.assigned_to
+                {where}
+                ORDER BY CASE tickets.priority WHEN 'Urgent' THEN 0 WHEN 'High' THEN 1 WHEN 'Normal' THEN 2 ELSE 3 END,
+                         tickets.updated_at DESC, tickets.id DESC
+                LIMIT ? OFFSET ?""",
+            [*params, per_page, offset],
+        ).fetchall()
+        visibility = " WHERE assigned_to = ?" if g.user["role"] != "Admin" else ""
+        stats_params = [g.user["id"]] if visibility else []
+        stats = {row["status"]: row["count"] for row in db.execute(
+            f"SELECT status, COUNT(*) AS count FROM tickets{visibility} GROUP BY status", stats_params
+        )}
+        return render_template(
+            "dashboard.html", tickets=tickets, stats=stats, statuses=STATUSES,
+            selected_status=status, query=query, page=page, total_pages=total_pages, total=total,
+        )
 
     @app.route("/tickets/new", methods=["GET", "POST"])
     @login_required
