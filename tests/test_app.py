@@ -185,3 +185,49 @@ def test_support_agent_cannot_change_ticket_assignment(client, admin_client):
         from deskflow import get_db
         assigned_to = get_db().execute("SELECT assigned_to FROM tickets WHERE id = ?", (ticket_id,)).fetchone()["assigned_to"]
     assert assigned_to == agent_id
+
+
+
+def test_ticket_creation_is_recorded_in_activity_timeline(client, csrf_token):
+    response = create_ticket(client, csrf_token)
+    assert response.status_code == 200
+    assert b"Ticket created." in response.data
+    assert b"Test Agent" in response.data
+
+
+def test_status_and_priority_changes_are_recorded(admin_client):
+    ticket_id = _create_as_admin(admin_client, "Track ticket changes")
+    token = _csrf(admin_client)
+    response = admin_client.post(
+        f"/tickets/{ticket_id}/update",
+        data={"csrf_token": token, "status": "In Progress", "priority": "Urgent", "assigned_to": ""},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"Status changed from Open to In Progress." in response.data
+    assert b"Priority changed from High to Urgent." in response.data
+
+
+def test_assignment_change_is_recorded_in_activity_timeline(admin_client):
+    ticket_id = _create_as_admin(admin_client, "Track assignment change")
+    token = _csrf(admin_client)
+    admin_client.post(
+        f"/tickets/{ticket_id}/update",
+        data={"csrf_token": token, "status": "Open", "priority": "High", "assigned_to": str(_agent_id(admin_client))},
+    )
+    response = admin_client.get(f"/tickets/{ticket_id}")
+    assert response.status_code == 200
+    assert b"Assigned to Test Agent." in response.data
+    assert b"Assignment" in response.data
+
+
+def test_comment_and_system_events_share_activity_timeline(client, csrf_token):
+    create_ticket(client, csrf_token)
+    response = client.post(
+        "/tickets/1/comments",
+        data={"csrf_token": csrf_token, "body": "I am checking the network access point."},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"Ticket created." in response.data
+    assert b"I am checking the network access point." in response.data
