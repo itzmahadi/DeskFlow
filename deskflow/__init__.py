@@ -1,17 +1,40 @@
 """DeskFlow IT helpdesk application."""
-
 from __future__ import annotations
 
 import os
 import secrets
 import sqlite3
+from functools import wraps
+from getpass import getpass
 from pathlib import Path
 
-from flask import Flask, abort, current_app, g, jsonify, redirect, render_template, request, session, url_for
+import click
+from flask import Flask, abort, current_app, g, jsonify, redirect, render_template, request, session, url_for, flash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 STATUSES = ("Open", "In Progress", "Waiting", "Resolved", "Closed")
 PRIORITIES = ("Low", "Normal", "High", "Urgent")
 CATEGORIES = ("Hardware", "Software", "Network", "Account Access", "Other")
+ROLES = ("Admin", "Support Agent")
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if g.user is None:
+            return redirect(url_for("login", next=request.path))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def admin_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if g.user["role"] != "Admin":
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
 
 
 def create_app(test_config: dict | None = None) -> Flask:
@@ -26,12 +49,19 @@ def create_app(test_config: dict | None = None) -> Flask:
     Path(app.instance_path).mkdir(parents=True, exist_ok=True)
 
     @app.before_request
-    def csrf_token() -> None:
+    def load_user():
+        user_id = session.get("user_id")
+        g.user = get_db().execute(
+            "SELECT id, name, email, role FROM users WHERE id = ? AND is_active = 1", (user_id,)
+        ).fetchone() if user_id else None
+
+    @app.before_request
+    def csrf_token():
         if "csrf_token" not in session:
             session["csrf_token"] = secrets.token_urlsafe(32)
 
     @app.before_request
-    def check_csrf() -> None:
+    def check_csrf():
         if request.method == "POST":
             supplied = request.form.get("csrf_token", "")
             expected = session.get("csrf_token", "")
@@ -56,9 +86,58 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.cli.command("init-db")
     def init_db_command():
         init_db()
-        print("DeskFlow database initialized.")
+        click.echo("DeskFlow database initialized.")
+
+    @app.cli.command("create-user")
+    @click.option("--name", prompt=True)
+    @click.option("--email", prompt=True)
+    @click.option("--role", type=click.Choice(ROLES), prompt=True)
+    def create_user_command(name, email, role):
+        password = getpass("Password (minimum 12 characters): ")
+        if len(password) < 12:
+            raise click.ClickException("Password must be at least 12 characters.")
+        try:
+            get_db().execute(
+                "INSERT INTO users (name, email, password_hash, role, is_active, created_at) VALUES (?, ?, ?, ?, 1, datetime('now'))",
+                (name.strip(), email.strip().lower(), generate_password_hash(password), role),
+            )
+            get_db().commit()
+        except sqlite3.IntegrityError:
+            raise click.ClickException("That email address is already registered.")
+        click.echo(f"{role} account created for {email.strip().lower()}.")
+
+    @app.get("/login")
+    def login():
+        if g.user:
+            return redirect(url_for("dashboard"))
+        return render_template("login.html", error=None, email="")
+
+    @app.post("/login")
+    def login_post():
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+        user = get_db().execute(
+            "SELECT id, name, email, password_hash, role, is_active FROM users WHERE email = ?", (email,)
+        ).fetchone()
+        if user is None or not user["is_active"] or not check_password_hash(user["password_hash"], password):
+            return render_template("login.html", error="Email or password is incorrect.", email=email), 401
+        session.clear()
+        session["user_id"] = user["id"]
+        session["csrf_token"] = secrets.token_urlsafe(32)
+        destination = request.args.get("next", "")
+        if not destination.startswith("/") or destination.startswith("//"):
+            destination = url_for("dashboard")
+        return redirect(destination)
+
+    @app.post("/logout")
+    @login_required
+    def logout():
+        session.clear()
+        flash("You have been signed out.")
+        return redirect(url_for("login"))
 
     @app.get("/")
+    @login_required
     def dashboard():
         db = get_db()
         status = request.args.get("status", "")
@@ -76,9 +155,10 @@ def create_app(test_config: dict | None = None) -> Flask:
         return render_template("dashboard.html", tickets=tickets, stats=stats, statuses=STATUSES, selected_status=status, query=query)
 
     @app.route("/tickets/new", methods=["GET", "POST"])
+    @login_required
     def new_ticket():
         errors = []
-        values = {"title": "", "description": "", "requester": "", "category": "Other", "priority": "Normal"}
+        values = {"title": "", "description": "", "requester": g.user["name"], "category": "Other", "priority": "Normal"}
         if request.method == "POST":
             values = {key: request.form.get(key, "").strip() for key in values}
             errors = validate_ticket(values)
@@ -93,6 +173,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         return render_template("new_ticket.html", values=values, errors=errors, categories=CATEGORIES, priorities=PRIORITIES)
 
     @app.get("/tickets/<int:ticket_id>")
+    @login_required
     def ticket_detail(ticket_id: int):
         db = get_db()
         ticket = db.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
@@ -102,44 +183,55 @@ def create_app(test_config: dict | None = None) -> Flask:
         return render_template("ticket_detail.html", ticket=ticket, comments=comments, statuses=STATUSES, priorities=PRIORITIES)
 
     @app.post("/tickets/<int:ticket_id>/update")
+    @login_required
     def update_ticket(ticket_id: int):
         status = request.form.get("status", "")
         priority = request.form.get("priority", "")
         if status not in STATUSES or priority not in PRIORITIES:
             abort(400, description="Choose a valid status and priority.")
         db = get_db()
-        exists = db.execute("SELECT id FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
-        if exists is None:
+        if db.execute("SELECT id FROM tickets WHERE id = ?", (ticket_id,)).fetchone() is None:
             abort(404)
         db.execute("UPDATE tickets SET status = ?, priority = ?, updated_at = datetime('now') WHERE id = ?", (status, priority, ticket_id))
         db.commit()
         return redirect(url_for("ticket_detail", ticket_id=ticket_id))
 
     @app.post("/tickets/<int:ticket_id>/comments")
+    @login_required
     def add_comment(ticket_id: int):
-        author = request.form.get("author", "").strip()
+        author = g.user["name"]
         body = request.form.get("body", "").strip()
-        if not author or len(author) > 80 or not body or len(body) > 2000:
-            abort(400, description="Provide an author (max 80 characters) and comment (max 2,000 characters).")
+        if not body or len(body) > 2000:
+            abort(400, description="Provide a comment of 1–2,000 characters.")
         db = get_db()
-        exists = db.execute("SELECT id FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
-        if exists is None:
+        if db.execute("SELECT id FROM tickets WHERE id = ?", (ticket_id,)).fetchone() is None:
             abort(404)
-        db.execute("INSERT INTO comments (ticket_id, author, body, created_at) VALUES (?, ?, ?, datetime('now'))", (ticket_id, author, body))
+        db.execute("INSERT INTO comments (ticket_id, author, body, created_at) VALUES (?, ?, ?, datetime('now'))", (author, body))
         db.execute("UPDATE tickets SET updated_at = datetime('now') WHERE id = ?", (ticket_id,))
         db.commit()
         return redirect(url_for("ticket_detail", ticket_id=ticket_id) + "#activity")
 
     @app.get("/api/tickets")
+    @login_required
     def api_tickets():
         rows = get_db().execute("SELECT id, title, requester, category, priority, status, created_at, updated_at FROM tickets ORDER BY id DESC").fetchall()
         return jsonify([dict(row) for row in rows])
+
+    @app.get("/admin/users")
+    @admin_required
+    def admin_users():
+        users = get_db().execute("SELECT id, name, email, role, is_active, created_at FROM users ORDER BY id").fetchall()
+        return render_template("admin_users.html", users=users)
 
     @app.errorhandler(400)
     def bad_request(error):
         if request.path.startswith("/api/"):
             return jsonify(error="bad_request", message=getattr(error, "description", "Bad request")), 400
         return render_template("error.html", code=400, message=getattr(error, "description", "Bad request")), 400
+
+    @app.errorhandler(403)
+    def forbidden(_error):
+        return render_template("error.html", code=403, message="You do not have permission to access this page."), 403
 
     @app.errorhandler(404)
     def not_found(_error):
@@ -162,6 +254,15 @@ def get_db() -> sqlite3.Connection:
 def init_db() -> None:
     db = get_db()
     db.executescript("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('Admin', 'Support Agent')),
+            is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS tickets (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL CHECK(length(title) BETWEEN 5 AND 120),
