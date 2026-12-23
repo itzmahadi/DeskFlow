@@ -9,7 +9,7 @@ DeskFlow is a small full-stack helpdesk application built with Python, Flask, SQ
 - Create support tickets with requester, category, priority, and description.
 - View a dashboard with status counts, search, and status filtering.
 - Update ticket status and priority through a defined workflow.
-- Add timestamped comments to a ticket's activity timeline.
+- Add timestamped comments and automatic system events to a chronological ticket activity timeline.\n- Record ticket creation, status changes, priority changes, and assignment changes with the acting user's name.
 - Read ticket summaries through `GET /api/tickets`.
 - SQLite schema with foreign keys and indexes.
 - Email/password sign-in and sign-out with Werkzeug password hashing.
@@ -86,7 +86,7 @@ tests/                    # Flask integration tests
 - [x] Add basic authentication and Admin/Support Agent roles.
 - [x] Add Admin ticket assignment and Support Agent ticket visibility controls.
 - [ ] Add pagination and sorting controls.
-- [ ] Add audit events for status and priority changes.
+- [x] Add activity events for ticket creation, status, priority, and assignment changes.
 - [ ] Add API tests and OpenAPI documentation if the API expands.
 - [ ] Add deployment configuration only after production security review.
 
