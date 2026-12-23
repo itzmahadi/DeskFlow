@@ -184,7 +184,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             abort(404)
         ensure_ticket_access(ticket)
         comments = db.execute("SELECT * FROM comments WHERE ticket_id = ? ORDER BY created_at ASC, id ASC", (ticket_id,)).fetchall()
-        return render_template("ticket_detail.html", ticket=ticket, comments=comments, statuses=STATUSES, priorities=PRIORITIES)
+        agents = db.execute("SELECT id, name FROM users WHERE role = 'Support Agent' AND is_active = 1 ORDER BY name").fetchall() if g.user["role"] == "Admin" else []
+        return render_template("ticket_detail.html", ticket=ticket, comments=comments, statuses=STATUSES, priorities=PRIORITIES, agents=agents)
 
     @app.post("/tickets/<int:ticket_id>/update")
     @login_required
