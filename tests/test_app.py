@@ -114,3 +114,74 @@ def test_admin_can_view_user_roles(admin_client):
     assert response.status_code == 200
     assert b"Support Agent" in response.data
     assert b"Admin" in response.data
+
+
+
+def _csrf(client):
+    with client.session_transaction() as session:
+        return session["csrf_token"]
+
+
+def _create_as_admin(admin_client, title):
+    token = _csrf(admin_client)
+    response = admin_client.post("/tickets/new", data=payload(token, title=title), follow_redirects=False)
+    assert response.status_code == 302
+    return int(response.headers["Location"].rsplit("/", 1)[1])
+
+
+def _agent_id(client):
+    with client.application.app_context():
+        from deskflow import get_db
+        return get_db().execute("SELECT id FROM users WHERE email = 'agent@example.test'").fetchone()["id"]
+
+
+def test_admin_can_assign_ticket_to_support_agent(admin_client):
+    ticket_id = _create_as_admin(admin_client, "Assigned network request")
+    token = _csrf(admin_client)
+    response = admin_client.post(
+        f"/tickets/{ticket_id}/update",
+        data={"csrf_token": token, "status": "In Progress", "priority": "High", "assigned_to": str(_agent_id(admin_client))},
+    )
+    assert response.status_code == 302
+    detail = admin_client.get(f"/tickets/{ticket_id}")
+    assert detail.status_code == 200
+    assert b"Test Agent" in detail.data
+
+
+def test_support_agent_dashboard_only_shows_assigned_tickets(client, admin_client):
+    assigned_id = _create_as_admin(admin_client, "Assigned network request")
+    _create_as_admin(admin_client, "Unassigned hardware request")
+    token = _csrf(admin_client)
+    admin_client.post(
+        f"/tickets/{assigned_id}/update",
+        data={"csrf_token": token, "status": "Open", "priority": "Normal", "assigned_to": str(_agent_id(admin_client))},
+    )
+    dashboard = client.get("/")
+    assert b"Assigned network request" in dashboard.data
+    assert b"Unassigned hardware request" not in dashboard.data
+
+
+def test_support_agent_cannot_open_unassigned_ticket(client, admin_client):
+    ticket_id = _create_as_admin(admin_client, "Private unassigned request")
+    response = client.get(f"/tickets/{ticket_id}")
+    assert response.status_code == 403
+
+
+def test_support_agent_cannot_change_ticket_assignment(client, admin_client):
+    ticket_id = _create_as_admin(admin_client, "Assigned network request")
+    token = _csrf(admin_client)
+    agent_id = _agent_id(admin_client)
+    admin_client.post(
+        f"/tickets/{ticket_id}/update",
+        data={"csrf_token": token, "status": "Open", "priority": "Normal", "assigned_to": str(agent_id)},
+    )
+    agent_token = _csrf(client)
+    response = client.post(
+        f"/tickets/{ticket_id}/update",
+        data={"csrf_token": agent_token, "status": "In Progress", "priority": "High", "assigned_to": ""},
+    )
+    assert response.status_code == 302
+    with client.application.app_context():
+        from deskflow import get_db
+        assigned_to = get_db().execute("SELECT assigned_to FROM tickets WHERE id = ?", (ticket_id,)).fetchone()["assigned_to"]
+    assert assigned_to == agent_id
