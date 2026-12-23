@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="DeskFlow IT helpdesk ticket management demo">
+  <title>{% block title %}DeskFlow{% endblock %} · DeskFlow</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar"><a class="brand" href="{{ url_for('dashboard') }}"><span class="brand-mark">D</span> DeskFlow</a><nav><a href="{{ url_for('dashboard') }}">Dashboard</a><a class="nav-cta" href="{{ url_for('new_ticket') }}">+ New ticket</a></nav></header>
+<main class="container">{% with messages = get_flashed_messages() %}{% if messages %}<div class="notice">{{ messages[0] }}</div>{% endif %}{% endwith %}{% block content %}{% endblock %}</main>
+<footer>DeskFlow · Educational portfolio project · Demo data only</footer>
+</body></html>
