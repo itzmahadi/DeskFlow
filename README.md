@@ -14,6 +14,9 @@ DeskFlow is a small full-stack helpdesk application built with Python, Flask, SQ
 - SQLite schema with foreign keys and indexes.
 - Email/password sign-in and sign-out with Werkzeug password hashing.
 - Admin and Support Agent roles; admin-only user directory.
+- Admin ticket assignment and reassignment to active Support Agents.
+- Support Agents see and update only tickets assigned to them; Admins retain full ticket visibility.
+- Safe SQLite schema migration adds the assignment field to existing local databases.
 - CLI-provisioned accounts (public registration is disabled).
 - Server-side validation, parameterised SQL, CSRF tokens, and basic browser security headers.
 - Automated tests and a Python 3.10–3.13 GitHub Actions matrix.
@@ -81,6 +84,7 @@ tests/                    # Flask integration tests
 ## Roadmap
 
 - [x] Add basic authentication and Admin/Support Agent roles.
+- [x] Add Admin ticket assignment and Support Agent ticket visibility controls.
 - [ ] Add pagination and sorting controls.
 - [ ] Add audit events for status and priority changes.
 - [ ] Add API tests and OpenAPI documentation if the API expands.
