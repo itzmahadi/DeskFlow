@@ -143,6 +143,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         status = request.args.get("status", "")
         query = request.args.get("q", "").strip()[:100]
         conditions, params = [], []
+        if g.user["role"] != "Admin":
+            conditions.append("assigned_to = ?")
+            params.append(g.user["id"])
         if status in STATUSES:
             conditions.append("status = ?")
             params.append(status)
@@ -150,7 +153,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             conditions.append("(title LIKE ? OR requester LIKE ? OR description LIKE ?)")
             params.extend([f"%{query}%"] * 3)
         where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
-        tickets = db.execute(f"SELECT * FROM tickets{where} ORDER BY CASE priority WHEN 'Urgent' THEN 0 WHEN 'High' THEN 1 WHEN 'Normal' THEN 2 ELSE 3 END, updated_at DESC", params).fetchall()
+        tickets = db.execute(f"SELECT tickets.*, users.name AS assignee_name FROM tickets LEFT JOIN users ON users.id = tickets.assigned_to{where} ORDER BY CASE priority WHEN 'Urgent' THEN 0 WHEN 'High' THEN 1 WHEN 'Normal' THEN 2 ELSE 3 END, updated_at DESC", params).fetchall()
         stats = {row["status"]: row["count"] for row in db.execute("SELECT status, COUNT(*) AS count FROM tickets GROUP BY status")}
         return render_template("dashboard.html", tickets=tickets, stats=stats, statuses=STATUSES, selected_status=status, query=query)
 
@@ -176,9 +179,10 @@ def create_app(test_config: dict | None = None) -> Flask:
     @login_required
     def ticket_detail(ticket_id: int):
         db = get_db()
-        ticket = db.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        ticket = db.execute("SELECT tickets.*, users.name AS assignee_name FROM tickets LEFT JOIN users ON users.id = tickets.assigned_to WHERE tickets.id = ?", (ticket_id,)).fetchone()
         if ticket is None:
             abort(404)
+        ensure_ticket_access(ticket)
         comments = db.execute("SELECT * FROM comments WHERE ticket_id = ? ORDER BY created_at ASC, id ASC", (ticket_id,)).fetchall()
         return render_template("ticket_detail.html", ticket=ticket, comments=comments, statuses=STATUSES, priorities=PRIORITIES)
 
@@ -190,9 +194,25 @@ def create_app(test_config: dict | None = None) -> Flask:
         if status not in STATUSES or priority not in PRIORITIES:
             abort(400, description="Choose a valid status and priority.")
         db = get_db()
-        if db.execute("SELECT id FROM tickets WHERE id = ?", (ticket_id,)).fetchone() is None:
+        ticket = db.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        if ticket is None:
             abort(404)
-        db.execute("UPDATE tickets SET status = ?, priority = ?, updated_at = datetime('now') WHERE id = ?", (status, priority, ticket_id))
+        ensure_ticket_access(ticket)
+        if g.user["role"] == "Admin":
+            raw_assignee = request.form.get("assigned_to", "")
+            if raw_assignee == "":
+                assignee_id = None
+            else:
+                try:
+                    assignee_id = int(raw_assignee)
+                except ValueError:
+                    abort(400, description="Choose a valid Support Agent.")
+                assignee = db.execute("SELECT id FROM users WHERE id = ? AND role = 'Support Agent' AND is_active = 1", (assignee_id,)).fetchone()
+                if assignee is None:
+                    abort(400, description="Choose an active Support Agent.")
+            db.execute("UPDATE tickets SET status = ?, priority = ?, assigned_to = ?, updated_at = datetime('now') WHERE id = ?", (status, priority, assignee_id, ticket_id))
+        else:
+            db.execute("UPDATE tickets SET status = ?, priority = ?, updated_at = datetime('now') WHERE id = ?", (status, priority, ticket_id))
         db.commit()
         return redirect(url_for("ticket_detail", ticket_id=ticket_id))
 
@@ -204,8 +224,10 @@ def create_app(test_config: dict | None = None) -> Flask:
         if not body or len(body) > 2000:
             abort(400, description="Provide a comment of 1–2,000 characters.")
         db = get_db()
-        if db.execute("SELECT id FROM tickets WHERE id = ?", (ticket_id,)).fetchone() is None:
+        ticket = db.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        if ticket is None:
             abort(404)
+        ensure_ticket_access(ticket)
         db.execute(
             "INSERT INTO comments (ticket_id, author, body, created_at) VALUES (?, ?, ?, datetime('now'))",
             (ticket_id, author, body),
@@ -217,7 +239,10 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.get("/api/tickets")
     @login_required
     def api_tickets():
-        rows = get_db().execute("SELECT id, title, requester, category, priority, status, created_at, updated_at FROM tickets ORDER BY id DESC").fetchall()
+        if g.user["role"] == "Admin":
+            rows = get_db().execute("SELECT id, title, requester, category, priority, status, created_at, updated_at FROM tickets ORDER BY id DESC").fetchall()
+        else:
+            rows = get_db().execute("SELECT id, title, requester, category, priority, status, created_at, updated_at FROM tickets WHERE assigned_to = ? ORDER BY id DESC", (g.user["id"],)).fetchall()
         return jsonify([dict(row) for row in rows])
 
     @app.get("/admin/users")
@@ -243,6 +268,11 @@ def create_app(test_config: dict | None = None) -> Flask:
         return render_template("error.html", code=404, message="The requested page or ticket could not be found."), 404
 
     return app
+
+
+def ensure_ticket_access(ticket: sqlite3.Row) -> None:
+    if g.user["role"] != "Admin" and ticket["assigned_to"] != g.user["id"]:
+        abort(403)
 
 
 def get_db() -> sqlite3.Connection:
@@ -288,6 +318,10 @@ def init_db() -> None:
         CREATE INDEX IF NOT EXISTS idx_tickets_priority ON tickets(priority);
         CREATE INDEX IF NOT EXISTS idx_comments_ticket_id ON comments(ticket_id);
     """)
+    ticket_columns = {row["name"] for row in db.execute("PRAGMA table_info(tickets)")}
+    if "assigned_to" not in ticket_columns:
+        db.execute("ALTER TABLE tickets ADD COLUMN assigned_to INTEGER REFERENCES users(id)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_tickets_assigned_to ON tickets(assigned_to)")
     db.commit()
 
 
