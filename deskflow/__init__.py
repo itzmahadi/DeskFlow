@@ -167,9 +167,10 @@ def create_app(test_config: dict | None = None) -> Flask:
             errors = validate_ticket(values)
             if not errors:
                 db = get_db()
+                assigned_to = g.user["id"] if g.user["role"] == "Support Agent" else None
                 cursor = db.execute(
-                    "INSERT INTO tickets (title, description, requester, category, priority, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'Open', datetime('now'), datetime('now'))",
-                    (values["title"], values["description"], values["requester"], values["category"], values["priority"]),
+                    "INSERT INTO tickets (title, description, requester, category, priority, status, assigned_to, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'Open', ?, datetime('now'), datetime('now'))",
+                    (values["title"], values["description"], values["requester"], values["category"], values["priority"], assigned_to),
                 )
                 db.commit()
                 return redirect(url_for("ticket_detail", ticket_id=cursor.lastrowid))
