@@ -2,14 +2,15 @@
 
 DeskFlow is a small full-stack helpdesk application built with Python, Flask, SQLite, HTML, and CSS. It demonstrates a realistic support-ticket workflow: request intake, prioritisation, status updates, activity comments, filtering, and a small JSON API.
 
- > **Portfolio project / local demo.** This is an early development build, not a production service. It includes basic authentication and role-based access, but has not had a production security review. Use fictional data only; do not expose it to the public internet or store sensitive support information.
+> **Portfolio project / local demo.** This is an early development build, not a production service. It includes basic authentication and role-based access, but has not had a production security review. Use fictional data only; do not expose it to the public internet or store sensitive support information.
 
 ## Features
 
 - Create support tickets with requester, category, priority, and description.
 - View a dashboard with status counts, search, status filtering, and 10-ticket pagination.
 - Update ticket status and priority through a defined workflow.
-- Add timestamped comments and automatic system events to a chronological ticket activity timeline.\n- Record ticket creation, status changes, priority changes, and assignment changes with the acting user's name.
+- Add timestamped comments and automatic system events to a chronological ticket activity timeline.
+- Record ticket creation, status changes, priority changes, and assignment changes with the acting user's name.
 - Read ticket summaries through `GET /api/tickets`.
 - SQLite schema with foreign keys and indexes.
 - Email/password sign-in and sign-out with Werkzeug password hashing.
@@ -65,6 +66,7 @@ deskflow/
   __init__.py             # app factory, routes, validation, database
   templates/              # server-rendered pages
   static/style.css        # responsive interface
+  migrations/              # ordered, versioned schema upgrades
 tests/                    # Flask integration tests
 .github/workflows/ci.yml  # CI matrix
 ```
