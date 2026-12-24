@@ -73,7 +73,7 @@ tests/                    # Flask integration tests
 
 ## API
 
-`GET /api/tickets` returns a JSON array of ticket summaries. Descriptions and comments are not included in this endpoint.
+`GET /api/tickets` returns a paginated JSON object with `items`, `pagination`, and `filters`. Supported query parameters are `page` (default `1`), `per_page` (default `10`, maximum `50`), `status` (one of the supported ticket statuses), and `q` (searches title and requester, up to 100 characters). The endpoint requires sign-in and applies the same visibility rules as the dashboard: Support Agents only see tickets assigned to them, while Admins see all tickets. Invalid parameters return a JSON `400` response. Ticket descriptions and comments are not included.
 
 ## Design notes
 
