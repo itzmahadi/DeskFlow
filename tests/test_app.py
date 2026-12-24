@@ -61,9 +61,66 @@ def test_json_api_lists_tickets_without_description(client, csrf_token):
     create_ticket(client, csrf_token)
     response = client.get("/api/tickets")
     assert response.status_code == 200
-    ticket = response.get_json()[0]
+    data = response.get_json()
+    ticket = data["items"][0]
     assert ticket["title"] == "Office Wi-Fi disconnects"
     assert "description" not in ticket
+    assert data["pagination"] == {"page": 1, "per_page": 10, "total": 1, "total_pages": 1}
+
+
+def test_api_paginates_ticket_results(admin_client):
+    for index in range(12):
+        _create_as_admin(admin_client, f"API pagination ticket {index:02d}")
+    first = admin_client.get("/api/tickets?per_page=10")
+    second = admin_client.get("/api/tickets?page=2&per_page=10")
+    assert first.status_code == second.status_code == 200
+    first_data, second_data = first.get_json(), second.get_json()
+    assert len(first_data["items"]) == 10
+    assert len(second_data["items"]) == 2
+    assert first_data["pagination"]["total"] == 12
+    assert second_data["pagination"]["page"] == 2
+
+
+def test_api_search_and_status_filters(admin_client):
+    first_id = _create_as_admin(admin_client, "Network printer unavailable")
+    _create_as_admin(admin_client, "Hardware keyboard issue")
+    token = _csrf(admin_client)
+    admin_client.post(
+        f"/tickets/{first_id}/update",
+        data={"csrf_token": token, "status": "In Progress", "priority": "High", "assigned_to": ""},
+    )
+    response = admin_client.get("/api/tickets?q=Network&status=In%20Progress")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert len(data["items"]) == 1
+    assert data["items"][0]["title"] == "Network printer unavailable"
+    assert data["filters"] == {"status": "In Progress", "q": "Network"}
+
+
+def test_api_support_agent_only_sees_assigned_tickets(client, admin_client):
+    assigned_id = _create_as_admin(admin_client, "Agent assigned API ticket")
+    _create_as_admin(admin_client, "Admin only API ticket")
+    admin_client.post(
+        f"/tickets/{assigned_id}/update",
+        data={"csrf_token": _csrf(admin_client), "status": "Open", "priority": "Normal", "assigned_to": str(_agent_id(admin_client))},
+    )
+    response = client.get("/api/tickets")
+    assert response.status_code == 200
+    items = response.get_json()["items"]
+    assert [item["title"] for item in items] == ["Agent assigned API ticket"]
+
+
+def test_api_rejects_invalid_pagination_and_filters(admin_client):
+    assert admin_client.get("/api/tickets?page=0").status_code == 400
+    assert admin_client.get("/api/tickets?per_page=1000").status_code == 400
+    assert admin_client.get("/api/tickets?page=abc").status_code == 400
+    assert admin_client.get("/api/tickets?status=Unknown").status_code == 400
+
+
+def test_api_requires_login(guest_client):
+    response = guest_client.get("/api/tickets")
+    assert response.status_code == 302
+    assert "/login" in response.headers["Location"]
 
 
 def test_unknown_ticket_returns_404(client):
