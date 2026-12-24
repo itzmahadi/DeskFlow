@@ -2,12 +2,12 @@
 
 DeskFlow is a small full-stack helpdesk application built with Python, Flask, SQLite, HTML, and CSS. It demonstrates a realistic support-ticket workflow: request intake, prioritisation, status updates, activity comments, filtering, and a small JSON API.
 
-> **Portfolio project / local demo.** This is an early development build, not a production service. It has no user accounts or role-based access yet. Use fictional data only; do not expose it to the public internet or store sensitive support information.
+ > **Portfolio project / local demo.** This is an early development build, not a production service. It includes basic authentication and role-based access, but has not had a production security review. Use fictional data only; do not expose it to the public internet or store sensitive support information.
 
 ## Features
 
 - Create support tickets with requester, category, priority, and description.
-- View a dashboard with status counts, search, and status filtering.
+- View a dashboard with status counts, search, status filtering, and 10-ticket pagination.
 - Update ticket status and priority through a defined workflow.
 - Add timestamped comments and automatic system events to a chronological ticket activity timeline.\n- Record ticket creation, status changes, priority changes, and assignment changes with the acting user's name.
 - Read ticket summaries through `GET /api/tickets`.
@@ -16,7 +16,7 @@ DeskFlow is a small full-stack helpdesk application built with Python, Flask, SQ
 - Admin and Support Agent roles; admin-only user directory.
 - Admin ticket assignment and reassignment to active Support Agents.
 - Support Agents see and update only tickets assigned to them; Admins retain full ticket visibility.
-- Safe SQLite schema migration adds the assignment field to existing local databases.
+- Ordered, versioned SQLite migrations recorded in `schema_migrations`; existing users and tickets are preserved when upgrading.
 - CLI-provisioned accounts (public registration is disabled).
 - Server-side validation, parameterised SQL, CSRF tokens, and basic browser security headers.
 - Automated tests and a Python 3.10–3.13 GitHub Actions matrix.
@@ -50,7 +50,7 @@ flask --app deskflow run --debug
 
 Open `http://127.0.0.1:5000` and sign in with the account created by the CLI. The CLI securely prompts for a password (minimum 12 characters). Create Support Agent accounts by using `--role 'Support Agent'`.
 
-The app currently has basic account authentication and role-gated admin pages. It is still a local educational demo, not a production identity system. Set a stable, random `DESKFLOW_SECRET_KEY` environment variable before relying on persistent sessions.
+The app currently has basic account authentication and role-gated admin pages. The `init-db` command applies any pending versioned migrations and records them in `schema_migrations`. It is still a local educational demo, not a production identity system. Set a stable, random `DESKFLOW_SECRET_KEY` environment variable before relying on persistent sessions.
 
 ## Run tests
 
@@ -85,7 +85,7 @@ tests/                    # Flask integration tests
 
 - [x] Add basic authentication and Admin/Support Agent roles.
 - [x] Add Admin ticket assignment and Support Agent ticket visibility controls.
-- [ ] Add pagination and sorting controls.
+- [x] Add pagination and deterministic sorting.
 - [x] Add activity events for ticket creation, status, priority, and assignment changes.
 - [ ] Add API tests and OpenAPI documentation if the API expands.
 - [ ] Add deployment configuration only after production security review.
