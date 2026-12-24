@@ -290,11 +290,57 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.get("/api/tickets")
     @login_required
     def api_tickets():
-        if g.user["role"] == "Admin":
-            rows = get_db().execute("SELECT id, title, requester, category, priority, status, created_at, updated_at FROM tickets ORDER BY id DESC").fetchall()
-        else:
-            rows = get_db().execute("SELECT id, title, requester, category, priority, status, created_at, updated_at FROM tickets WHERE assigned_to = ? ORDER BY id DESC", (g.user["id"],)).fetchall()
-        return jsonify([dict(row) for row in rows])
+        # Keep API pagination bounded so clients cannot request unbounded result sets.
+        try:
+            page = int(request.args.get("page", "1"))
+            per_page = int(request.args.get("per_page", "10"))
+        except (TypeError, ValueError):
+            abort(400, description="Page and per_page must be integers.")
+        if page < 1:
+            abort(400, description="Page must be at least 1.")
+        if not 1 <= per_page <= 50:
+            abort(400, description="per_page must be between 1 and 50.")
+
+        status = request.args.get("status", "").strip()
+        if status and status not in STATUSES:
+            abort(400, description="Choose a valid ticket status.")
+        query = request.args.get("q", "").strip()
+        if len(query) > 100:
+            abort(400, description="Search query must be 100 characters or fewer.")
+
+        conditions, params = [], []
+        if g.user["role"] != "Admin":
+            conditions.append("assigned_to = ?")
+            params.append(g.user["id"])
+        if status:
+            conditions.append("status = ?")
+            params.append(status)
+        if query:
+            conditions.append("(title LIKE ? OR requester LIKE ?)")
+            params.extend([f"%{query}%", f"%{query}%"])
+        where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
+        db = get_db()
+        total = db.execute(f"SELECT COUNT(*) AS count FROM tickets{where}", params).fetchone()["count"]
+        total_pages = (total + per_page - 1) // per_page
+        if total and page > total_pages:
+            abort(400, description="Page exceeds the available result pages.")
+        offset = (page - 1) * per_page
+        rows = db.execute(
+            f"""SELECT id, title, requester, category, priority, status, created_at, updated_at
+                FROM tickets{where}
+                ORDER BY id DESC LIMIT ? OFFSET ?""",
+            [*params, per_page, offset],
+        ).fetchall()
+        return jsonify({
+            "items": [dict(row) for row in rows],
+            "pagination": {
+                "page": page,
+                "per_page": per_page,
+                "total": total,
+                "total_pages": total_pages,
+            },
+            "filters": {"status": status or None, "q": query or None},
+        })
 
     @app.get("/admin/users")
     @admin_required
