@@ -1,6 +1,7 @@
 """DeskFlow IT helpdesk application."""
 from __future__ import annotations
 
+import importlib.util
 import os
 import secrets
 import sqlite3
@@ -335,53 +336,44 @@ def get_db() -> sqlite3.Connection:
 
 
 def init_db() -> None:
+    """Apply every unapplied, ordered schema migration to the current database."""
     db = get_db()
-    db.executescript("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-            password_hash TEXT NOT NULL,
-            role TEXT NOT NULL CHECK(role IN ('Admin', 'Support Agent')),
-            is_active INTEGER NOT NULL DEFAULT 1,
-            created_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS tickets (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL CHECK(length(title) BETWEEN 5 AND 120),
-            description TEXT NOT NULL CHECK(length(description) BETWEEN 10 AND 5000),
-            requester TEXT NOT NULL CHECK(length(requester) BETWEEN 2 AND 80),
-            category TEXT NOT NULL,
-            priority TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'Open',
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS comments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
-            author TEXT NOT NULL,
-            body TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS ticket_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
-            actor TEXT NOT NULL,
-            event_type TEXT NOT NULL,
-            message TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
-        CREATE INDEX IF NOT EXISTS idx_tickets_priority ON tickets(priority);
-        CREATE INDEX IF NOT EXISTS idx_comments_ticket_id ON comments(ticket_id);
-        CREATE INDEX IF NOT EXISTS idx_ticket_events_ticket_id ON ticket_events(ticket_id);
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version TEXT PRIMARY KEY,
+            applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
     """)
-    ticket_columns = {row["name"] for row in db.execute("PRAGMA table_info(tickets)")}
-    if "assigned_to" not in ticket_columns:
-        db.execute("ALTER TABLE tickets ADD COLUMN assigned_to INTEGER REFERENCES users(id)")
-    db.execute("CREATE INDEX IF NOT EXISTS idx_tickets_assigned_to ON tickets(assigned_to)")
     db.commit()
+
+    migration_dir = Path(__file__).parent / "migrations"
+    migration_files = sorted(migration_dir.glob("v[0-9][0-9][0-9][0-9]_*.py"))
+    for migration_file in migration_files:
+        version = migration_file.stem
+        already_applied = db.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = ?", (version,)
+        ).fetchone()
+        if already_applied:
+            continue
+
+        spec = importlib.util.spec_from_file_location(
+            f"deskflow_migration_{version}", migration_file
+        )
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Could not load database migration: {version}")
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            migration.upgrade(db)
+            db.execute(
+                "INSERT INTO schema_migrations (version) VALUES (?)", (version,)
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
 
 
 def record_event(db: sqlite3.Connection, ticket_id: int, actor: str, event_type: str, message: str) -> None:
