@@ -14,23 +14,32 @@
 
 - [x] Add pagination and deterministic sorting.
 - [x] Add ticket event history for creation, status, priority, and assignment changes.
-- [ ] Add database migration strategy.
-- [x] Expand edge-case and API tests for pagination and role-scoped dashboard metrics.
+- [x] Add ordered, versioned SQLite migrations.
+- [x] Preserve existing ticket and user data during schema upgrades.
+- [x] Test fresh database setup, legacy database upgrades, and repeated migration runs.
 
 ## Milestone 3 — identity and permissions
 
-- [ ] Add password-hashed accounts.
-- [ ] Add requester and support-agent roles.
-- [ ] Enforce authorisation on every state-changing route.
-- [ ] Add login/logout and account tests.
+- [x] Add password-hashed accounts and CLI account provisioning.
+- [x] Add Admin and Support Agent roles.
+- [x] Enforce ticket visibility and permissions on protected routes.
+- [x] Add login/logout and account tests.
+- [ ] Review session expiry, account deactivation, and password policy.
 
-## Milestone 4 — portfolio release
+## Milestone 4 — API and security hardening
 
-- [ ] Add screenshots and architecture diagram.
-- [ ] Review security and privacy limitations.
-- [ ] Verify clean installation and deployment instructions.
+- [ ] Add API pagination and dedicated API authorization tests.
+- [ ] Add rate limiting and login-abuse protections.
+- [ ] Review CSRF, session cookie settings, headers, and error handling.
+- [ ] Add audit-focused tests for authorization boundaries.
+
+## Milestone 5 — portfolio release
+
+- [ ] Add screenshots and an architecture diagram.
+- [ ] Verify clean installation and upgrade instructions on Windows and Linux.
+- [ ] Complete a security and privacy review.
 - [ ] Publish a tagged release only after CI passes.
 
 ## Scope boundary
 
-Use synthetic data only. Do not claim the project is production-ready until authentication, authorisation, deployment hardening, operational logging, and a security review are complete.
+Use synthetic data only. DeskFlow is an educational local demo, not a production helpdesk. Do not claim production readiness until deployment hardening, operational logging, account lifecycle controls, and a security review are complete.
